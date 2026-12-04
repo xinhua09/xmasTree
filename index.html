@@ -1,0 +1,865 @@
+<!DOCTYPE html>
+<html lang="zh-Hant">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no" />
+  <title>藍綠聖誕樹 · 龍捲開場</title>
+  <style>
+    * {
+      box-sizing: border-box;
+      margin: 0;
+      padding: 0;
+      user-select: none;
+      -webkit-user-select: none;
+    }
+    html, body {
+      width: 100%;
+      height: 100%;
+      overflow: hidden;
+      background-color: rgb(2, 6, 9);
+      font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, "Helvetica Neue", Arial, sans-serif;
+    }
+    canvas {
+      display: block;
+      width: 100%;
+      height: 100%;
+      cursor: grab;
+    }
+    canvas:active {
+      cursor: grabbing;
+    }
+    #controls {
+      position: fixed;
+      top: 20px;
+      right: 20px;
+      display: flex;
+      gap: 10px;
+      z-index: 10;
+    }
+    .btn {
+      background: rgba(16, 42, 52, 0.55);
+      border: 1px solid rgba(140, 246, 236, 0.35);
+      color: rgb(232, 255, 252);
+      padding: 8px 14px;
+      border-radius: 20px;
+      font-size: 13px;
+      letter-spacing: 0.5px;
+      cursor: pointer;
+      backdrop-filter: blur(6px);
+      -webkit-backdrop-filter: blur(6px);
+      transition: all 0.25s ease;
+      display: flex;
+      align-items: center;
+      gap: 6px;
+    }
+    .btn:hover {
+      background: rgba(36, 152, 156, 0.45);
+      border-color: rgba(188, 255, 246, 0.8);
+      box-shadow: 0 0 12px rgba(140, 246, 236, 0.3);
+    }
+    .btn.active {
+      background: rgba(60, 196, 192, 0.35);
+      border-color: rgb(188, 255, 246);
+    }
+    #hint {
+      position: fixed;
+      bottom: 18px;
+      left: 50%;
+      transform: translateX(-50%);
+      color: rgba(176, 232, 247, 0.55);
+      font-size: 12px;
+      letter-spacing: 0.8px;
+      pointer-events: none;
+      text-align: center;
+      white-space: nowrap;
+      transition: opacity 0.6s ease;
+    }
+  </style>
+</head>
+<body>
+  <canvas id="canvas"></canvas>
+
+  <div id="controls">
+    <button id="musicBtn" class="btn">♪ 播放音樂</button>
+    <button id="replayBtn" class="btn">↻ 重播 (R)</button>
+  </div>
+  <div id="hint">點擊畫面開啟音樂 · 拖曳旋轉 · 滾輪縮放 · R 鍵重播</div>
+
+  <script>
+    // ==========================================
+    // 1. Web Audio API 八音盒聖誕音樂合成器
+    // ==========================================
+    class ChristmasMusicBox {
+      constructor() {
+        this.ctx = null;
+        this.isPlaying = false;
+        this.timer = null;
+        this.noteIndex = 0;
+
+        // 音符頻率對照表 (Hz)
+        this.freq = {
+          C4: 261.63, D4: 293.66, E4: 329.63, F4: 349.23, Fs4: 369.99, G4: 392.00, A4: 440.00, B4: 493.88,
+          C5: 523.25, D5: 587.33, E5: 659.25, F5: 698.46, Fs5: 739.99, G5: 783.99, A5: 880.00, B5: 987.77,
+          C6: 1046.50, REST: 0
+        };
+
+        // 旋律編排：[音符, 拍數, 和弦低音] (We Wish You a Merry Christmas + Jingle Bells 片段)
+        this.melody = [
+          // We Wish You a Merry Christmas
+          ['D4', 1, 'G4'], ['G4', 1, null], ['G4', 0.5, null], ['A4', 0.5, null], ['G4', 0.5, null], ['Fs4', 0.5, null],
+          ['E4', 1, 'C4'], ['E4', 1, null], ['E4', 1, null],
+          ['A4', 1, 'D4'], ['A4', 0.5, null], ['B4', 0.5, null], ['A4', 0.5, null], ['G4', 0.5, null],
+          ['Fs4', 1, 'D4'], ['D4', 1, null], ['D4', 1, null],
+          ['B4', 1, 'G4'], ['B4', 0.5, null], ['C5', 0.5, null], ['B4', 0.5, null], ['A4', 0.5, null],
+          ['G4', 1, 'E4'], ['E4', 1, null], ['D4', 0.5, null], ['D4', 0.5, null],
+          ['E4', 1, 'C4'], ['A4', 1, 'D4'], ['Fs4', 1, null],
+          ['G4', 2, 'G4'], ['REST', 1, null],
+
+          // Jingle Bells (副歌八音盒變奏)
+          ['B4', 1, 'G4'], ['B4', 1, null], ['B4', 2, null],
+          ['B4', 1, 'G4'], ['B4', 1, null], ['B4', 2, null],
+          ['B4', 1, 'G4'], ['D5', 1, null], ['G4', 1.5, null], ['A4', 0.5, null],
+          ['B4', 3, 'G4'], ['REST', 1, null],
+          ['C5', 1, 'C4'], ['C5', 1, null], ['C5', 1.5, null], ['C5', 0.5, null],
+          ['C5', 1, 'G4'], ['B4', 1, null], ['B4', 1, null], ['B4', 0.5, null], ['B4', 0.5, null],
+          ['B4', 1, 'D4'], ['A4', 1, null], ['A4', 1, null], ['B4', 1, null],
+          ['A4', 2, 'D4'], ['D5', 2, null],
+
+          ['B4', 1, 'G4'], ['B4', 1, null], ['B4', 2, null],
+          ['B4', 1, 'G4'], ['B4', 1, null], ['B4', 2, null],
+          ['B4', 1, 'G4'], ['D5', 1, null], ['G4', 1.5, null], ['A4', 0.5, null],
+          ['B4', 3, 'G4'], ['REST', 1, null],
+          ['C5', 1, 'C4'], ['C5', 1, null], ['C5', 1.5, null], ['C5', 0.5, null],
+          ['C5', 1, 'G4'], ['B4', 1, null], ['B4', 1, null], ['B4', 0.5, null], ['B4', 0.5, null],
+          ['D5', 1, 'D4'], ['D5', 1, null], ['C5', 1, null], ['A4', 1, null],
+          ['G4', 3, 'G4'], ['REST', 1, null]
+        ];
+        this.tempo = 0.34; // 每拍秒數
+      }
+
+      initAudio() {
+        if (!this.ctx) {
+          const AudioCtx = window.AudioContext || window.webkitAudioContext;
+          this.ctx = new AudioCtx();
+
+          // 建立空間迴音殘響效果
+          this.masterGain = this.ctx.createGain();
+          this.masterGain.gain.value = 0.32;
+
+          this.delay = this.ctx.createDelay();
+          this.delay.delayTime.value = 0.28;
+          this.feedback = this.ctx.createGain();
+          this.feedback.gain.value = 0.32;
+
+          this.delay.connect(this.feedback);
+          this.feedback.connect(this.delay);
+          this.delay.connect(this.masterGain);
+          this.masterGain.connect(this.ctx.destination);
+        }
+        if (this.ctx.state === 'suspended') {
+          this.ctx.resume();
+        }
+      }
+
+      playTone(noteName, duration, isBass = false) {
+        const f = this.freq[noteName];
+        if (!f || !this.ctx) return;
+
+        const now = this.ctx.currentTime;
+        const osc = this.ctx.createOscillator();
+        const overtone = this.ctx.createOscillator();
+        const gain = this.ctx.createGain();
+        const overtoneGain = this.ctx.createGain();
+
+        // 主音色：清脆正弦波
+        osc.type = 'sine';
+        osc.frequency.setValueAtTime(isBass ? f * 0.5 : f, now);
+
+        // 泛音點綴：八音盒金屬撥片質感
+        overtone.type = 'triangle';
+        overtone.frequency.setValueAtTime(isBass ? f : f * 2, now);
+
+        const peak = isBass ? 0.14 : 0.26;
+        const decay = isBass ? duration * 1.8 : Math.max(0.85, duration * 1.6);
+
+        gain.gain.setValueAtTime(0.0001, now);
+        gain.gain.linearRampToValueAtTime(peak, now + 0.012);
+        gain.gain.exponentialRampToValueAtTime(0.0001, now + decay);
+
+        overtoneGain.gain.setValueAtTime(0.0001, now);
+        overtoneGain.gain.linearRampToValueAtTime(peak * 0.22, now + 0.006);
+        overtoneGain.gain.exponentialRampToValueAtTime(0.0001, now + 0.18);
+
+        osc.connect(gain);
+        overtone.connect(overtoneGain);
+        overtoneGain.connect(gain);
+
+        gain.connect(this.masterGain);
+        if (!isBass) {
+          gain.connect(this.delay);
+        }
+
+        osc.start(now);
+        overtone.start(now);
+        osc.stop(now + decay + 0.05);
+        overtone.stop(now + 0.25);
+      }
+
+      scheduleNext() {
+        if (!this.isPlaying) return;
+        const [note, beats, bass] = this.melody[this.noteIndex];
+        const dur = beats * this.tempo;
+
+        this.playTone(note, dur, false);
+        if (bass) {
+          this.playTone(bass, dur * 1.5, true);
+        }
+
+        this.noteIndex = (this.noteIndex + 1) % this.melody.length;
+        this.timer = setTimeout(() => this.scheduleNext(), dur * 1000);
+      }
+
+      start() {
+        this.initAudio();
+        if (this.isPlaying) return;
+        this.isPlaying = true;
+        this.scheduleNext();
+      }
+
+      stop() {
+        this.isPlaying = false;
+        if (this.timer) {
+          clearTimeout(this.timer);
+          this.timer = null;
+        }
+      }
+
+      restart() {
+        this.stop();
+        this.noteIndex = 0;
+        this.start();
+      }
+
+      toggle() {
+        if (this.isPlaying) {
+          this.stop();
+        } else {
+          this.start();
+        }
+        return this.isPlaying;
+      }
+    }
+
+    // ==========================================
+    // 2. 聖誕樹 3D 粒子系統與動畫渲染
+    // ==========================================
+    const canvas = document.getElementById('canvas');
+    const ctx = canvas.getContext('2d', { alpha: false });
+
+    // 離屏圖層（用於粒子與 Bloom 泛光合成）
+    const layerCanvas = document.createElement('canvas');
+    const layerCtx = layerCanvas.getContext('2d');
+    const blurCanvas = document.createElement('canvas');
+    const blurCtx = blurCanvas.getContext('2d');
+
+    // ---------------- 參數 ----------------
+    const BASE_W = 1200, BASE_H = 760;
+    const BG = 'rgb(2, 6, 9)';
+
+    const TURNS = 5.4;          // 螺旋圈數
+    const STRANDS = 3;
+    const STRAND_DOTS = 640;
+    const TIERS = 7;            // 樹的層數（裙邊）
+    const FUZZ_DOTS = 4000;     // 樹身浮塵
+    const GROUND_DOTS = 2200;   // 地面青綠星塵
+    const RING_COUNT = 16;      // 地面同心圈數
+    const STARS = 210;          // 背景星星
+
+    const AUTO_SPIN = 1;        // 自動旋轉速度
+
+    // 開場時間軸（秒）
+    const T_VORTEX = 0.45;      // 龍捲開始升起的時刻
+    const VORTEX_DUR = 1.75;    // 粒子升到落點所需時間
+    const T_METEOR = 2.3;       // 流星開始墜落的時刻
+    const T_IMPACT = 3.5;       // 砸中樹尖的時刻
+
+    const WHITE = [
+      [255, 255, 255],
+      [238, 252, 255],
+      [206, 244, 252],
+      [176, 232, 247],
+      [146, 212, 240],
+    ];
+
+    const TEAL = [
+      [188, 255, 246],
+      [140, 246, 236],
+      [96, 226, 216],
+      [60, 196, 192],
+      [36, 152, 156],
+    ];
+
+    let WIDTH = window.innerWidth;
+    let HEIGHT = window.innerHeight;
+    let S = 1.0;
+    let CX = WIDTH / 2.0;
+    let CY = HEIGHT * 0.5;
+    const TR_H = 420.0;
+    const TR_R = 172.0;
+    let K = 1.0;
+
+    let skyStars = [];
+
+    function weightedChoice(items, weights) {
+      let sum = 0;
+      for (let w of weights) sum += w;
+      let r = Math.random() * sum;
+      for (let i = 0; i < items.length; i++) {
+        if (r < weights[i]) return items[i];
+        r -= weights[i];
+      }
+      return items[items.length - 1];
+    }
+
+    function uniform(min, max) {
+      return min + Math.random() * (max - min);
+    }
+
+    function buildSky(w, h) {
+      skyStars = [];
+      for (let i = 0; i < STARS; i++) {
+        const x = Math.random() * w;
+        const y = Math.random() * (h * 0.92);
+        let r, a;
+        if (Math.random() < 0.14) {
+          r = Math.random() < 0.5 ? 2 : 3;
+          a = uniform(180, 255) / 255;
+        } else {
+          r = Math.random() < 0.66 ? 1 : 2;
+          a = uniform(60, 190) / 255;
+        }
+        skyStars.push({ x: Math.floor(x), y: Math.floor(y), r, a });
+      }
+    }
+
+    function layout() {
+      WIDTH = window.innerWidth;
+      HEIGHT = window.innerHeight;
+      canvas.width = WIDTH;
+      canvas.height = HEIGHT;
+      layerCanvas.width = WIDTH;
+      layerCanvas.height = HEIGHT;
+      blurCanvas.width = Math.max(1, Math.floor(WIDTH / 6));
+      blurCanvas.height = Math.max(1, Math.floor(HEIGHT / 6));
+
+      S = Math.min(WIDTH / BASE_W, HEIGHT / BASE_H);
+      CX = WIDTH / 2.0;
+      CY = HEIGHT * 0.5;
+      K = (HEIGHT * 0.60) / TR_H;
+      buildSky(WIDTH, HEIGHT);
+    }
+
+    // 預渲染樹尖與流星的柔光貼圖
+    function makeGlowCanvas(size = 220) {
+      const c = document.createElement('canvas');
+      c.width = size;
+      c.height = size;
+      const gctx = c.getContext('2d');
+      const half = size / 2;
+      const grad = gctx.createRadialGradient(half, half, 0, half, half, half);
+      grad.addColorStop(0.0, 'rgba(168, 244, 255, 0.62)');
+      grad.addColorStop(0.35, 'rgba(120, 230, 250, 0.25)');
+      grad.addColorStop(0.7, 'rgba(70, 190, 220, 0.06)');
+      grad.addColorStop(1.0, 'rgba(0, 0, 0, 0)');
+      gctx.fillStyle = grad;
+      gctx.fillRect(0, 0, size, size);
+      return c;
+    }
+
+    // 建立聖誕樹與地面星塵點雲
+    function buildPoints() {
+      const pts = [];
+      function add(x, y, z, size, color, app, dur) {
+        pts.push({
+          x, y, z, size, color, app, dur,
+          r0: Math.hypot(x, z),
+          th0: Math.atan2(z, x)
+        });
+      }
+
+      // 螺旋光帶
+      for (let sd = 0; sd < STRANDS; sd++) {
+        const ao = sd * 2 * Math.PI / STRANDS;
+        for (let i = 0; i < STRAND_DOTS; i++) {
+          const f = i / (STRAND_DOTS - 1);
+          const base_r = TR_R * Math.pow(1.0 - f, 1.05);
+          const scallop = 1.0 + 0.14 * Math.sin(f * TURNS * TIERS * 0.9);
+          const r = base_r * scallop;
+          const th = f * TURNS * 2 * Math.PI + ao;
+          const app = T_VORTEX + uniform(0.0, 0.55);
+          const dur = VORTEX_DUR * uniform(0.85, 1.15);
+
+          add(Math.cos(th) * r, f * TR_H, Math.sin(th) * r,
+              2.1, weightedChoice(WHITE.slice(0, 3), [0.42, 0.34, 0.24]), app, dur);
+          add(Math.cos(th) * r * 0.9, f * TR_H, Math.sin(th) * r * 0.9,
+              1.7, weightedChoice(WHITE.slice(1, 4), [0.4, 0.36, 0.24]), app, dur);
+        }
+      }
+
+      // 樹身浮塵
+      for (let i = 0; i < FUZZ_DOTS; i++) {
+        const f = Math.pow(Math.random(), 0.8);
+        const base_r = TR_R * Math.pow(1.0 - f, 1.05);
+        const r = base_r * uniform(0.55, 1.02);
+        const th = uniform(0, 2 * Math.PI);
+        add(Math.cos(th) * r, f * TR_H, Math.sin(th) * r,
+            Math.random() < 0.5 ? 1.2 : 1.6,
+            weightedChoice(WHITE.slice(1, 4), [0.4, 0.38, 0.22]),
+            T_VORTEX + uniform(0.0, 0.7), VORTEX_DUR * uniform(0.85, 1.2));
+      }
+
+      // 地面青綠星塵
+      for (let i = 0; i < GROUND_DOTS; i++) {
+        const ang = uniform(0, 2 * Math.PI);
+        const rad = Math.pow(Math.random(), 0.45) * TR_R * 3.6;
+        add(Math.cos(ang) * rad, -2, Math.sin(ang) * rad,
+            Math.random() < 0.5 ? 1.2 : 1.6,
+            weightedChoice(TEAL, [0.3, 0.3, 0.2, 0.12, 0.08]),
+            0.15 + (rad / (TR_R * 3.6)) * 0.65, 1.0);
+      }
+
+      // 地面同心星環
+      for (let ring = 0; ring < RING_COUNT; ring++) {
+        const rad = TR_R * (0.55 + ring * 0.21);
+        const n = Math.floor(110 + ring * 34);
+        const app = 0.18 + (rad / (TR_R * 3.6)) * 0.7;
+        for (let i = 0; i < n; i++) {
+          const ang = (i / n) * 2 * Math.PI + ring * 0.42;
+          const jit = uniform(-1.5, 1.5);
+          add(Math.cos(ang) * (rad + jit), -2, Math.sin(ang) * (rad + jit),
+              Math.random() < 0.5 ? 1.2 : 1.6,
+              weightedChoice(TEAL.slice(0, 4), [0.32, 0.3, 0.24, 0.14]),
+              app + uniform(-0.06, 0.06), 1.15);
+        }
+      }
+
+      return pts;
+    }
+
+    // 建立五角星點陣
+    function buildStarShape() {
+      const outer = 1.0, inner = 0.42;
+      const pts = [];
+      for (let i = 0; i < 10; i++) {
+        const ang = -Math.PI / 2 + i * Math.PI / 5;
+        const r = i % 2 === 0 ? outer : inner;
+        pts.push([Math.cos(ang) * r, -Math.sin(ang) * r]);
+      }
+      const dense = [];
+      for (let i = 0; i < pts.length; i++) {
+        const a = pts[i], b = pts[(i + 1) % pts.length];
+        for (let k = 0; k < 9; k++) {
+          const t = k / 9.0;
+          dense.push([a[0] + (b[0] - a[0]) * t, a[1] + (b[1] - a[1]) * t]);
+        }
+      }
+      const filled = [];
+      while (filled.length < 260) {
+        const rx = uniform(-0.95, 0.95);
+        const ry = uniform(-0.95, 0.95);
+        let hits = 0;
+        for (let j = 0; j < pts.length; j++) {
+          const a = pts[j], b = pts[(j + 1) % pts.length];
+          if ((a[1] > ry) !== (b[1] > ry)) {
+            if (rx < a[0] + (ry - a[1]) / (b[1] - a[1] + 1e-9) * (b[0] - a[0])) {
+              hits++;
+            }
+          }
+        }
+        if (hits % 2 === 1) {
+          filled.push([rx, ry]);
+        }
+      }
+      return dense.concat(filled);
+    }
+
+    // 初始化場景資料
+    layout();
+    window.addEventListener('resize', layout);
+
+    const glowCanvas = makeGlowCanvas(220);
+    const pts = buildPoints();
+    const starShape = buildStarShape();
+    const musicBox = new ChristmasMusicBox();
+
+    const BUCKETS = 56;
+    const buckets = Array.from({ length: BUCKETS }, () => []);
+
+    let yaw = 0.0;
+    let pitch = -0.32;
+    let zoom = 1.0;
+    let t = 0.0;
+    let lastTime = performance.now();
+
+    // 互動控制狀態
+    let dragging = false;
+    let lastMouseX = 0, lastMouseY = 0;
+    let initialPinchDist = null;
+    let initialZoom = 1.0;
+    const keys = {};
+
+    const musicBtn = document.getElementById('musicBtn');
+    const replayBtn = document.getElementById('replayBtn');
+    const hintEl = document.getElementById('hint');
+
+    function updateMusicUI(playing) {
+      if (playing) {
+        musicBtn.textContent = '♫ 音樂播放中';
+        musicBtn.classList.add('active');
+        hintEl.style.opacity = '0';
+      } else {
+        musicBtn.textContent = '♪ 播放音樂';
+        musicBtn.classList.remove('active');
+      }
+    }
+
+    // 瀏覽器要求必須由使用者互動觸發音訊播放
+    function tryAutoStartMusic() {
+      if (!musicBox.isPlaying && !musicBox.userMuted) {
+        musicBox.start();
+        updateMusicUI(true);
+      }
+    }
+
+    musicBtn.addEventListener('click', (e) => {
+      e.stopPropagation();
+      const playing = musicBox.toggle();
+      musicBox.userMuted = !playing;
+      updateMusicUI(playing);
+    });
+
+    function resetAnimation() {
+      t = 0.0;
+      yaw = 0.0;
+      pitch = -0.32;
+      zoom = 1.0;
+      if (musicBox.isPlaying) {
+        musicBox.restart();
+      }
+    }
+
+    replayBtn.addEventListener('click', (e) => {
+      e.stopPropagation();
+      resetAnimation();
+      tryAutoStartMusic();
+    });
+
+    window.addEventListener('keydown', (e) => {
+      keys[e.key] = true;
+      if (e.key === 'r' || e.key === 'R') {
+        resetAnimation();
+        tryAutoStartMusic();
+      }
+    });
+    window.addEventListener('keyup', (e) => {
+      keys[e.key] = false;
+    });
+
+    // 滑鼠拖曳與滾輪
+    canvas.addEventListener('mousedown', (e) => {
+      if (e.button === 0) {
+        dragging = true;
+        lastMouseX = e.clientX;
+        lastMouseY = e.clientY;
+        tryAutoStartMusic();
+      }
+    });
+    window.addEventListener('mouseup', () => {
+      dragging = false;
+    });
+    window.addEventListener('mousemove', (e) => {
+      if (dragging) {
+        const dx = e.clientX - lastMouseX;
+        const dy = e.clientY - lastMouseY;
+        lastMouseX = e.clientX;
+        lastMouseY = e.clientY;
+        yaw += dx * 0.009;
+        pitch = Math.max(-0.8, Math.min(0.8, pitch + dy * 0.008));
+      }
+    });
+    canvas.addEventListener('wheel', (e) => {
+      e.preventDefault();
+      zoom = Math.max(0.6, Math.min(1.9, zoom - e.deltaY * 0.0008));
+    }, { passive: false });
+
+    // 觸控螢幕支援（單指旋轉、雙指縮放）
+    canvas.addEventListener('touchstart', (e) => {
+      tryAutoStartMusic();
+      if (e.touches.length === 1) {
+        dragging = true;
+        lastMouseX = e.touches[0].clientX;
+        lastMouseY = e.touches[0].clientY;
+      } else if (e.touches.length === 2) {
+        dragging = false;
+        initialPinchDist = Math.hypot(
+          e.touches[0].clientX - e.touches[1].clientX,
+          e.touches[0].clientY - e.touches[1].clientY
+        );
+        initialZoom = zoom;
+      }
+    }, { passive: true });
+
+    canvas.addEventListener('touchmove', (e) => {
+      e.preventDefault();
+      if (e.touches.length === 1 && dragging) {
+        const dx = e.touches[0].clientX - lastMouseX;
+        const dy = e.touches[0].clientY - lastMouseY;
+        lastMouseX = e.touches[0].clientX;
+        lastMouseY = e.touches[0].clientY;
+        yaw += dx * 0.009;
+        pitch = Math.max(-0.8, Math.min(0.8, pitch + dy * 0.008));
+      } else if (e.touches.length === 2 && initialPinchDist) {
+        const dist = Math.hypot(
+          e.touches[0].clientX - e.touches[1].clientX,
+          e.touches[0].clientY - e.touches[1].clientY
+        );
+        zoom = Math.max(0.6, Math.min(1.9, initialZoom * (dist / initialPinchDist)));
+      }
+    }, { passive: false });
+
+    canvas.addEventListener('touchend', () => {
+      dragging = false;
+      initialPinchDist = null;
+    });
+
+    // ---------------- 主渲染迴圈 ----------------
+    function render(now) {
+      const dt = Math.min((now - lastTime) / 1000.0, 0.05);
+      lastTime = now;
+      t += dt;
+
+      // 開場轉得慢，長好之後正常旋轉
+      yaw += dt * AUTO_SPIN * Math.min(1.0, t / 2.0);
+      if (t < 3.0) {
+        pitch = -0.32 + 0.20 * (t / 3.0);
+      }
+
+      // 鍵盤控制
+      if (keys['ArrowLeft']) yaw -= dt * 2.2;
+      if (keys['ArrowRight']) yaw += dt * 2.2;
+      if (keys['ArrowUp']) pitch = Math.max(-0.8, pitch - dt * 1.4);
+      if (keys['ArrowDown']) pitch = Math.min(0.8, pitch + dt * 1.4);
+      if (keys['+'] || keys['=']) zoom = Math.min(1.9, zoom + dt * 0.9);
+      if (keys['-'] || keys['_']) zoom = Math.max(0.6, zoom - dt * 0.9);
+
+      // 1. 繪製深色夜空背景與星星
+      ctx.globalCompositeOperation = 'source-over';
+      ctx.fillStyle = BG;
+      ctx.fillRect(0, 0, WIDTH, HEIGHT);
+
+      const skyAlpha = Math.min(1.0, t / 0.9);
+      for (let i = 0; i < skyStars.length; i++) {
+        const st = skyStars[i];
+        ctx.fillStyle = `rgba(255, 255, 255, ${st.a * skyAlpha})`;
+        ctx.fillRect(st.x, st.y, st.r, st.r);
+      }
+
+      // 相機矩陣參數
+      const cy_ = Math.cos(yaw), sy_ = Math.sin(yaw);
+      const cp = Math.cos(pitch), sp = Math.sin(pitch);
+      const cam_d = 2.6 * TR_H;
+      const target_y = TR_H * 0.42;
+      const kz = K * zoom;
+
+      function proj(x, y, z) {
+        const x1 = x * cy_ + z * sy_;
+        const z1 = -x * sy_ + z * cy_;
+        const y2 = y * cp - z1 * sp;
+        const z2 = y * sp + z1 * cp;
+        const zc = cam_d + z2;
+        if (zc < 40) return null;
+        const s_ = cam_d / zc;
+        let dep = 0.5 - z2 / (2.7 * TR_R);
+        dep = dep < 0 ? 0 : (dep > 1 ? 1 : dep);
+        return [
+          CX + x1 * kz * s_,
+          CY - (y2 - target_y) * kz * s_,
+          s_,
+          dep
+        ];
+      }
+
+      for (let i = 0; i < BUCKETS; i++) {
+        buckets[i].length = 0;
+      }
+
+      // 2. 更新所有粒子位置並分桶排序
+      for (let i = 0; i < pts.length; i++) {
+        const pt = pts[i];
+        if (t < pt.app) continue;
+
+        const u = (t - pt.app) / pt.dur;
+        let qx, qy, qz, fresh;
+
+        if (u >= 1.0) {
+          qx = pt.x;
+          qy = pt.y;
+          qz = pt.z;
+          fresh = 1.0 - Math.min(1.0, (t - pt.app - pt.dur) / 0.35);
+        } else {
+          const e = 1.0 - Math.pow(1.0 - u, 2.4);
+          const r_t = 20.0 + (pt.r0 - 20.0) * e;
+          qy = -4.0 + (pt.y + 4.0) * e;
+          const th_t = pt.th0 - (1.0 - e) * 2.0;
+          qx = Math.cos(th_t) * r_t;
+          qz = Math.sin(th_t) * r_t;
+          fresh = 1.0;
+        }
+
+        const p = proj(qx, qy, qz);
+        if (!p) continue;
+        const [px, py, s_, dep] = p;
+
+        // 流星砸中後，光暈從樹頂往下掃過
+        let pulse = 0.0;
+        if (T_IMPACT < t && t < T_IMPACT + 1.5) {
+          const k = (t - T_IMPACT) * 620.0;
+          const diff = k - (TR_H - pt.y);
+          pulse = 1.3 * Math.exp(-(diff * diff) / (2 * 68.0 * 68.0));
+        }
+
+        const bright = (0.42 + 0.85 * dep) * (1.0 + pulse);
+        const r = Math.min(255, Math.floor((pt.color[0] + 255 * fresh * 0.6) * bright));
+        const g = Math.min(255, Math.floor((pt.color[1] + 255 * fresh * 0.6) * bright));
+        const b = Math.min(255, Math.floor((pt.color[2] + 255 * fresh * 0.6) * bright));
+        const dsize = Math.max(1, Math.round(pt.size * (0.6 + 0.8 * dep) * s_));
+
+        let bi = Math.floor((1.0 - dep) * (BUCKETS - 1));
+        bi = bi < 0 ? 0 : (bi >= BUCKETS ? BUCKETS - 1 : bi);
+        buckets[bi].push(Math.floor(px), Math.floor(py), dsize, `rgb(${r},${g},${b})`);
+      }
+
+      // 清空粒子圖層
+      layerCtx.clearRect(0, 0, WIDTH, HEIGHT);
+
+      for (let bi = 0; bi < BUCKETS; bi++) {
+        const bkt = buckets[bi];
+        for (let j = 0; j < bkt.length; j += 4) {
+          layerCtx.fillStyle = bkt[j + 3];
+          layerCtx.fillRect(bkt[j], bkt[j + 1], bkt[j + 2], bkt[j + 2]);
+        }
+      }
+
+      // 樹尖螢幕座標
+      const tip_y = TR_H + 24;
+      const tip_sx = CX;
+      const tip_sy = CY - (tip_y * cp - target_y) * kz;
+
+      // 3. 流星：從左上拖尾砸向樹尖
+      if (T_METEOR < t && t < T_IMPACT) {
+        const prog = (t - T_METEOR) / (T_IMPACT - T_METEOR);
+        const e = Math.pow(prog, 1.35);
+        const sx0 = CX - 0.58 * WIDTH;
+        const sy0 = tip_sy - 0.10 * HEIGHT;
+        for (let j = 0; j < 48; j++) {
+          const ep = Math.max(0.0, e - j * 0.011);
+          const mx = sx0 + (tip_sx - sx0) * ep;
+          const my = sy0 + (tip_sy - sy0) * ep;
+          const k = 1.0 - j / 48.0;
+          const d = Math.max(1, Math.floor(4.2 * k * (0.6 + 0.4 * prog)));
+          layerCtx.fillStyle = `rgb(${Math.floor(236 * k)}, ${Math.floor(246 * k)}, ${Math.floor(255 * k)})`;
+          layerCtx.fillRect(Math.floor(mx), Math.floor(my), d, d);
+        }
+        const mx = sx0 + (tip_sx - sx0) * e;
+        const my = sy0 + (tip_sy - sy0) * e;
+        layerCtx.fillStyle = 'rgb(240, 255, 255)';
+        layerCtx.fillRect(Math.floor(mx) - 3, Math.floor(my) - 3, 6, 6);
+      }
+
+      // 4. 地面衝擊波
+      if (T_IMPACT < t && t < T_IMPACT + 1.25) {
+        const k = (t - T_IMPACT) / 1.25;
+        const rr = 60.0 + k * TR_R * 6.2;
+        const fade = Math.pow(1.0 - k, 1.8);
+        const n = 200;
+        layerCtx.fillStyle = `rgb(${Math.floor(206 * fade)}, ${Math.floor(176 * fade)}, ${Math.floor(255 * fade)})`;
+        for (let i = 0; i < n; i++) {
+          const a2 = (i / n) * 2 * Math.PI;
+          const p = proj(Math.cos(a2) * rr, -2, Math.sin(a2) * rr);
+          if (!p) continue;
+          const [px, py, s_] = p;
+          const d = Math.max(1, Math.floor((2.6 - 1.4 * k) * s_));
+          layerCtx.fillRect(Math.floor(px), Math.floor(py), d, d);
+        }
+      }
+
+      // 5. 樹尖五角星
+      let tw;
+      if (t >= T_IMPACT) {
+        const prog = Math.min(1.0, (t - T_IMPACT) / 0.45);
+        const e = 1.0 - Math.pow(1.0 - prog, 3);
+        tw = 40.0 * (0.65 + 0.35 * e) * (1.0 + 0.05 * Math.sin(t * 1.8));
+        layerCtx.fillStyle = 'rgb(255, 255, 255)';
+        for (let i = 0; i < starShape.length; i++) {
+          const [hx, hy] = starShape[i];
+          layerCtx.fillRect(Math.floor(tip_sx + hx * tw), Math.floor(tip_sy - hy * tw), 2, 2);
+        }
+      } else {
+        const mProg = Math.min(1.0, Math.max(0.0, (t - T_METEOR) / (T_IMPACT - T_METEOR)));
+        tw = 40.0 * (0.65 + 0.35 * mProg);
+      }
+
+      // 6. 將粒子圖層疊加至主畫面並產生 Bloom 泛光效果
+      ctx.globalCompositeOperation = 'lighter';
+      ctx.drawImage(layerCanvas, 0, 0);
+
+      blurCtx.clearRect(0, 0, blurCanvas.width, blurCanvas.height);
+      blurCtx.drawImage(layerCanvas, 0, 0, blurCanvas.width, blurCanvas.height);
+      ctx.drawImage(blurCanvas, 0, 0, WIDTH, HEIGHT);
+
+      // 7. 砸中瞬間的全場白光閃爍
+      if (T_IMPACT <= t && t < T_IMPACT + 0.32) {
+        const k = Math.max(0.0, 1.0 - (t - T_IMPACT) / 0.32);
+        const alpha = (42 / 255) * Math.pow(k, 2.6);
+        ctx.globalCompositeOperation = 'source-over';
+        ctx.fillStyle = `rgba(255, 250, 255, ${alpha})`;
+        ctx.fillRect(0, 0, WIDTH, HEIGHT);
+        ctx.globalCompositeOperation = 'lighter';
+      }
+
+      // 8. 流星與樹尖星的柔光暈
+      if (T_METEOR < t && t < T_IMPACT) {
+        const prog = (t - T_METEOR) / (T_IMPACT - T_METEOR);
+        const e2 = Math.pow(prog, 1.35);
+        const sx0 = CX - 0.58 * WIDTH;
+        const sy0 = tip_sy - 0.10 * HEIGHT;
+        const gx = sx0 + (tip_sx - sx0) * e2;
+        const gy = sy0 + (tip_sy - sy0) * e2;
+        const gw = Math.max(14, Math.floor(150 * (0.4 + 0.6 * prog)));
+        ctx.drawImage(glowCanvas, gx - gw / 2, gy - gw / 2, gw, gw);
+      } else if (t >= T_IMPACT) {
+        const gw = Math.max(10, Math.floor(tw * 4.4));
+        ctx.drawImage(glowCanvas, tip_sx - gw / 2, tip_sy - gw / 2, gw, gw);
+      }
+
+      // 9. Merry Christmas 文字漸顯
+      if (t > T_IMPACT) {
+        ctx.globalCompositeOperation = 'source-over';
+        const pad = Math.floor(28 * Math.max(S, 0.72));
+        const fontSize = Math.max(20, Math.floor(26 * Math.max(S, 0.8)));
+        const textAlpha = Math.min(1.0, (t - T_IMPACT + 0.3) / 0.9);
+        ctx.font = `300 ${fontSize}px Georgia, "Times New Roman", serif`;
+        ctx.fillStyle = `rgba(232, 255, 252, ${textAlpha})`;
+        ctx.shadowColor = 'rgba(140, 246, 236, 0.6)';
+        ctx.shadowBlur = 10;
+        ctx.fillText('Merry Christmas', pad, pad + fontSize * 0.8);
+        ctx.shadowBlur = 0;
+      }
+
+      requestAnimationFrame(render);
+    }
+
+    requestAnimationFrame(render);
+  </script>
+</body>
+</html>
